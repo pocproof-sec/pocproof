@@ -1,0 +1,164 @@
+name: "pocproof Vulnerability Grounding & PoC Gate"
+description: "Local-first, zero-egress vulnerability claim grounding & PoC verification gate with SARIF 2.1.0 and SHA-256 bundles."
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  repo:
+    description: "Path to the local target repository"
+    required: false
+    default: "."
+  report:
+    description: "Path to the Markdown vulnerability report to verify"
+    required: true
+  scope:
+    description: "Optional path to scope.json policy file"
+    required: false
+    default: ""
+  exec-poc:
+    description: "Set to 'true' to explicitly opt into running poc-cmd locally (default: false)"
+    required: false
+    default: "false"
+  poc-cmd:
+    description: "Optional local PoC command string (requires exec-poc: 'true')"
+    required: false
+    default: ""
+  patched-repo:
+    description: "Optional path to patched repository for differential verification"
+    required: false
+    default: ""
+  expect-exit:
+    description: "Optional expected exit code on vulnerable repo"
+    required: false
+    default: ""
+  expect-stdout:
+    description: "Optional expected stdout regex on vulnerable repo"
+    required: false
+    default: ""
+  expect-marker:
+    description: "Optional expected exact stdout substring on vulnerable repo"
+    required: false
+    default: ""
+  timeout:
+    description: "PoC execution timeout in seconds"
+    required: false
+    default: "15"
+  bundle-path:
+    description: "Output path for tamper-evident evidence_bundle.json"
+    required: false
+    default: "pocproof-evidence-bundle.json"
+  sarif-path:
+    description: "Output path for SARIF 2.1.0 report"
+    required: false
+    default: "pocproof-results.sarif"
+  triage-path:
+    description: "Output path for concise Triage Markdown summary"
+    required: false
+    default: "pocproof-triage.md"
+
+outputs:
+  verdict:
+    description: "Final gate verdict (VERIFIED, PASSED_GROUNDING_ONLY, or REJECTED)"
+    value: ${{ steps.run-gate.outputs.verdict }}
+  score:
+    description: "Deterministic anti-slop grounding score (0-100)"
+    value: ${{ steps.run-gate.outputs.score }}
+  bundle-sha256:
+    description: "Canonical SHA-256 digest of the generated evidence bundle"
+    value: ${{ steps.run-gate.outputs.bundle_sha256 }}
+  sarif-path:
+    description: "Path to generated SARIF 2.1.0 file"
+    value: ${{ inputs.sarif-path }}
+  bundle-path:
+    description: "Path to generated evidence_bundle.json file"
+    value: ${{ inputs.bundle-path }}
+  triage-path:
+    description: "Path to generated Triage Markdown file"
+    value: ${{ inputs.triage-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run pocproof gate
+      id: run-gate
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_REPO: ${{ inputs.repo }}
+        INPUT_REPORT: ${{ inputs.report }}
+        INPUT_SCOPE: ${{ inputs.scope }}
+        INPUT_EXEC_POC: ${{ inputs.exec-poc }}
+        INPUT_POC_CMD: ${{ inputs.poc-cmd }}
+        INPUT_PATCHED_REPO: ${{ inputs.patched-repo }}
+        INPUT_EXPECT_EXIT: ${{ inputs.expect-exit }}
+        INPUT_EXPECT_STDOUT: ${{ inputs.expect-stdout }}
+        INPUT_EXPECT_MARKER: ${{ inputs.expect-marker }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_BUNDLE_PATH: ${{ inputs.bundle-path }}
+        INPUT_SARIF_PATH: ${{ inputs.sarif-path }}
+        INPUT_TRIAGE_PATH: ${{ inputs.triage-path }}
+      run: |
+        set -uo pipefail
+        ARGS=(
+          gate
+          --repo "$INPUT_REPO"
+          --report "$INPUT_REPORT"
+          --timeout "$INPUT_TIMEOUT"
+          --json
+        )
+        if [ -n "$INPUT_BUNDLE_PATH" ]; then
+          ARGS+=(--bundle "$INPUT_BUNDLE_PATH")
+        fi
+        if [ -n "$INPUT_SARIF_PATH" ]; then
+          ARGS+=(--sarif "$INPUT_SARIF_PATH")
+        fi
+        if [ -n "$INPUT_TRIAGE_PATH" ]; then
+          ARGS+=(--triage-md "$INPUT_TRIAGE_PATH")
+        fi
+        if [ -n "$INPUT_SCOPE" ]; then
+          ARGS+=(--scope "$INPUT_SCOPE")
+        fi
+        if [ "$INPUT_EXEC_POC" = "true" ]; then
+          ARGS+=(--exec-poc)
+        fi
+        if [ -n "$INPUT_POC_CMD" ]; then
+          ARGS+=(--poc-cmd "$INPUT_POC_CMD")
+        fi
+        if [ -n "$INPUT_PATCHED_REPO" ]; then
+          ARGS+=(--patched-repo "$INPUT_PATCHED_REPO")
+        fi
+        if [ -n "$INPUT_EXPECT_EXIT" ]; then
+          ARGS+=(--expect-exit "$INPUT_EXPECT_EXIT")
+        fi
+        if [ -n "$INPUT_EXPECT_STDOUT" ]; then
+          ARGS+=(--expect-stdout "$INPUT_EXPECT_STDOUT")
+        fi
+        if [ -n "$INPUT_EXPECT_MARKER" ]; then
+          ARGS+=(--expect-marker "$INPUT_EXPECT_MARKER")
+        fi
+
+        set +e
+        JSON_OUT="$(PYTHONPATH="$ACTION_PATH" python3 -m pocproof "${ARGS[@]}")"
+        EXIT_CODE=$?
+        set -e
+
+        if [ -n "$INPUT_TRIAGE_PATH" ] && [ -f "$INPUT_TRIAGE_PATH" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "$INPUT_TRIAGE_PATH" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        if [ -n "$JSON_OUT" ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
+          printf '%s' "$JSON_OUT" | python3 -c '
+        import json, sys
+        try:
+            data = json.load(sys.stdin)
+        except json.JSONDecodeError:
+            sys.exit(0)
+        with open(sys.argv[1], "a", encoding="utf-8") as fh:
+            fh.write("verdict=" + str(data.get("verdict", "ERROR")) + "\n")
+            fh.write("score=" + str(data.get("score", 0)) + "\n")
+            fh.write("bundle_sha256=" + str(data.get("bundle_sha256", "")) + "\n")
+        ' "$GITHUB_OUTPUT"
+        fi
+
+        exit "$EXIT_CODE"

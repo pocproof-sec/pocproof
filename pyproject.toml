@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pocproof"
+version = "0.1.0"
+description = "Local-first, zero-egress vulnerability claim grounding and reproducible PoC verification gate"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [
+  { name = "pocproof-sec" },
+]
+keywords = [
+  "security",
+  "appsec",
+  "bug-bounty",
+  "poc",
+  "sarif",
+  "anti-slop",
+  "triage",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+]
+dependencies = []
+
+[project.scripts]
+pocproof = "pocproof.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/pocproof-sec/pocproof"
+Repository = "https://github.com/pocproof-sec/pocproof"
+Issues = "https://github.com/pocproof-sec/pocproof/issues"
+Changelog = "https://github.com/pocproof-sec/pocproof/blob/main/CHANGELOG.md"
+Security = "https://github.com/pocproof-sec/pocproof/blob/main/SECURITY.md"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["pocproof*"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]

@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-lint:
+    name: Test & Lint (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unittest suite
+        run: python3 -m unittest discover -s tests -v
+      - name: Install ruff and lint
+        run: |
+          python3 -m pip install --upgrade pip ruff
+          ruff check .
+
+  build-and-smoke:
+    name: Build Wheel & Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel
+        run: |
+          python3 -m pip install --upgrade pip build twine
+          python3 -m build
+          twine check dist/*
+      - name: Install wheel with --no-deps and verify CLI
+        run: |
+          python3 -m venv .smoke-venv
+          .smoke-venv/bin/pip install --no-deps dist/pocproof-*.whl
+          .smoke-venv/bin/pocproof --version
+          .smoke-venv/bin/pocproof gate \
+            --repo examples/vulnerable_repo \
+            --report examples/valid_report.md \
+            --scope examples/scope.json \
+            --exec-poc \
+            --poc-cmd "python3 examples/poc_exploit.py" \
+            --patched-repo examples/patched_repo \
+            --expect-exit 0 \
+            --expect-marker "EXPLOIT_SUCCESS: POCPROOF_DEMO_SECRET=PATH_TRAVERSAL_CONFIRMED" \
+            --bundle smoke-bundle.json
+          .smoke-venv/bin/pocproof verify-bundle smoke-bundle.json
+
+  dogfood-action:
+    name: Dogfood Composite Action
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify valid report + differential PoC via action.yml
+        id: valid-gate
+        uses: ./
+        with:
+          repo: "examples/vulnerable_repo"
+          report: "examples/valid_report.md"
+          scope: "examples/scope.json"
+          exec-poc: "true"
+          poc-cmd: "python3 examples/poc_exploit.py"
+          patched-repo: "examples/patched_repo"
+          expect-exit: "0"
+          expect-marker: "EXPLOIT_SUCCESS: POCPROOF_DEMO_SECRET=PATH_TRAVERSAL_CONFIRMED"
+          bundle-path: "dogfood-valid-bundle.json"
+          sarif-path: "dogfood-valid.sarif"
+          triage-path: "dogfood-valid-triage.md"
+      - name: Assert valid action outputs and bundle integrity
+        run: |
+          test "${{ steps.valid-gate.outputs.verdict }}" = "VERIFIED"
+          test "${{ steps.valid-gate.outputs.score }}" = "100"
+          PYTHONPATH=. python3 -m pocproof verify-bundle dogfood-valid-bundle.json
+      - name: Verify slop report is rejected via action.yml
+        id: slop-gate
+        continue-on-error: true
+        uses: ./
+        with:
+          repo: "examples/vulnerable_repo"
+          report: "examples/slop_report.md"
+          scope: "examples/scope.json"
+          bundle-path: "dogfood-slop-bundle.json"
+          sarif-path: "dogfood-slop.sarif"
+          triage-path: "dogfood-slop-triage.md"
+      - name: Assert slop action rejected with score 0
+        run: |
+          test "${{ steps.slop-gate.outcome }}" = "failure"
+          test "${{ steps.slop-gate.outputs.verdict }}" = "REJECTED"
+          test "${{ steps.slop-gate.outputs.score }}" = "0"

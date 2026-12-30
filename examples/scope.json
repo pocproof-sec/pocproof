@@ -1,0 +1,9 @@
+{
+  "in_scope_globs": ["*.py", "**/*.py"],
+  "out_of_scope_globs": ["tests/**", "docs/**"],
+  "min_grounding_score": 80,
+  "max_ungrounded_claims": 0,
+  "require_poc_execution": false,
+  "fail_on_prompt_injection": true,
+  "require_at_least_one_claim": true
+}
